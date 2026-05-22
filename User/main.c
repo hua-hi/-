@@ -6,35 +6,32 @@
  * Description        : Main program body.
  *********************************************************************************
  * Copyright (c) 2021 Nanjing Qinheng Microelectronics Co., Ltd.
- * Attention: This software (modified or not) and binary are used for 
+ * Attention: This software (modified or not) and binary are used for
  * microcontroller manufactured by Nanjing Qinheng Microelectronics.
  *******************************************************************************/
-
-/*
- *@Note
- *USART Print debugging routine:
- *USART1_Tx(PA9).
- *This example demonstrates using USART1(PA9) as a print debug port output.
- *
- */
 
 #include "debug.h"
 #include "oled.h"
 #include "mpu6050.h"
+#include "kalman.h"
+#include <math.h>
 
-/* Global typedef */
+/* 角度格式化显示：label + 符号 + XXX.X */
+static void show_angle(uint8_t x, uint8_t page, const char *label, float angle)
+{
+    int32_t  val    = (int32_t)(angle * 10.0f);
+    uint8_t  sign   = (val < 0) ? '-' : '+';
+    uint32_t absval = (val < 0) ? (uint32_t)(-val) : (uint32_t)val;
 
-/* Global define */
+    OLED_ShowString(x, page, (char *)label);
+    uint8_t cx = x + 16;  /* "P:" 2字符 × 8px = 16px */
+    char tmp[2] = {sign, 0};
+    OLED_ShowString(cx, page, tmp);
+    OLED_ShowNum(cx + 8,  page, absval / 10, 3);
+    OLED_ShowString(cx + 32, page, ".");
+    OLED_ShowNum(cx + 40, page, absval % 10, 1);
+}
 
-/* Global Variable */
-
-/*********************************************************************
- * @fn      main
- *
- * @brief   Main program.
- *
- * @return  none
- */
 int main(void)
 {
     NVIC_PriorityGroupConfig(NVIC_PriorityGroup_1);
@@ -46,7 +43,7 @@ int main(void)
 
     OLED_Init();
 
-    uint8_t who = mpu_debug_who_am_i(); /* 先显示WHO_AM_I原始值 */
+    uint8_t who = mpu_debug_who_am_i();
     OLED_ShowString(0, 0, "WHO:");
     OLED_ShowNum(32, 0, who, 3);
 
@@ -55,10 +52,9 @@ int main(void)
         while(1);
     }
 
-    OLED_ShowString(0, 0, "AX:     AY:     ");
-    OLED_ShowString(0, 2, "AZ:             ");
-    OLED_ShowString(0, 4, "GX:     GY:     ");
-    OLED_ShowString(0, 6, "GZ:             ");
+    /* 卡尔曼滤波器初始化：Q=0.001 R=0.1 P=1.0 */
+    Kalman1D_t pitch_kf = {0, 1.0f, 0.001f, 0.1f};
+    Kalman1D_t roll_kf  = {0, 1.0f, 0.001f, 0.1f};
 
     MPU6050_Data_t mpu;
 
@@ -66,12 +62,26 @@ int main(void)
     {
         MPU6050_Read(&mpu);
 
-        OLED_ShowNum(16, 0, mpu.acc_x,  6);
-        OLED_ShowNum(80, 0, mpu.acc_y,  6);
-        OLED_ShowNum(16, 2, mpu.acc_z,  6);
-        OLED_ShowNum(16, 4, mpu.gyro_x, 6);
-        OLED_ShowNum(80, 4, mpu.gyro_y, 6);
-        OLED_ShowNum(16, 6, mpu.gyro_z, 6);
+        /* 归一化加速度（±2g，LSB=16384） */
+        float ax = mpu.acc_x / 16384.0f;
+        float ay = mpu.acc_y / 16384.0f;
+        float az = mpu.acc_z / 16384.0f;
+
+        /* 归一化陀螺仪（±250°/s，LSB=131） */
+        float gx = mpu.gyro_x / 131.0f;
+        float gy = mpu.gyro_y / 131.0f;
+
+        /* 加速度计角度计算 */
+        float accel_pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * 57.2957795f;
+        float accel_roll  = atan2f(ay, az) * 57.2957795f;
+
+        /* 卡尔曼融合，dt=10ms */
+        Kalman1D_update(&pitch_kf, accel_pitch, gx, 0.01f);
+        Kalman1D_update(&roll_kf,  accel_roll,  gy, 0.01f);
+
+        /* OLED 显示角度 */
+        show_angle(0, 0, "P:", pitch_kf.angle);
+        show_angle(0, 2, "R:", roll_kf.angle);
 
         Delay_Ms(10);
     }
