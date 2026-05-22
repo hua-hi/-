@@ -14,6 +14,7 @@
 #include "oled.h"
 #include "mpu6050.h"
 #include "kalman.h"
+#include "bluetooth.h"
 #include <math.h>
 
 /* 角度格式化显示：label + 符号 + XXX.X */
@@ -52,6 +53,8 @@ int main(void)
         while(1);
     }
 
+    BT_Init();
+
     /* 卡尔曼滤波器初始化：Q=0.001 R=0.1 P=1.0 */
     Kalman1D_t pitch_kf = {0, 1.0f, 0.001f, 0.1f};
     Kalman1D_t roll_kf  = {0, 1.0f, 0.001f, 0.1f};
@@ -82,6 +85,22 @@ int main(void)
         /* OLED 显示角度 */
         show_angle(0, 0, "P:", pitch_kf.angle);
         show_angle(0, 2, "R:", roll_kf.angle);
+
+        /* 蓝牙：每100ms发送一次角度（主循环10ms，计数10次） */
+        static uint8_t bt_send_cnt = 0;
+        if (++bt_send_cnt >= 10) {
+            bt_send_cnt = 0;
+            BT_SendAngle(pitch_kf.angle);
+        }
+
+        /* 超时检测：50次×10ms=500ms无指令→停止 */
+        if (bt_timeout_cnt < 0xFFFF) bt_timeout_cnt++;
+        if (bt_timeout_cnt >= 50) bt_cmd = BT_CMD_STOP;
+
+        /* OLED第4行显示当前指令 */
+        char cmd_str[7] = "CMD: ";
+        cmd_str[4] = (char)bt_cmd;
+        OLED_ShowString(0, 4, cmd_str);
 
         Delay_Ms(10);
     }
