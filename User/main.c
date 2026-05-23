@@ -15,6 +15,7 @@
 #include "mpu6050.h"
 #include "kalman.h"
 #include "bluetooth.h"
+#include "motor.h"
 #include <math.h>
 
 /* 角度格式化显示：整行一次性写入，避免分段写导致的闪屏
@@ -55,6 +56,7 @@ int main(void)
     }
 
     BT_Init();
+    Motor_Init();
 
     /* 卡尔曼滤波器初始化：Q=0.001 R=0.1 P=1.0 */
     Kalman1D_t pitch_kf = {0, 1.0f, 0.001f, 0.1f};
@@ -87,6 +89,13 @@ int main(void)
         if (bt_timeout_cnt < 0xFFFF) bt_timeout_cnt++;
         if (bt_timeout_cnt >= 50) bt_cmd = BT_CMD_STOP;
 
+        /* 蓝牙指令控制电机（固定速度500测试） */
+        switch (bt_cmd) {
+            case BT_CMD_FORWARD:  Motor_SetSpeed( 500,  500); break;
+            case BT_CMD_BACKWARD: Motor_SetSpeed(-500, -500); break;
+            default:              Motor_SetSpeed(   0,    0); break;
+        }
+
         /* 每100ms刷新OLED+发送蓝牙（降低刷新率消除闪屏） */
         static uint8_t refresh_cnt = 0;
         if (++refresh_cnt >= 10) {
@@ -97,7 +106,12 @@ int main(void)
             cmd_str[4] = (char)bt_cmd;
             OLED_ShowString(0, 4, cmd_str);
             BT_SendAngle(pitch_kf.angle);
-            printf("K:%.1f,A:%.1f\r\n", (double)pitch_kf.angle, (double)accel_pitch);
+            /* 串口波形暂时关闭，调试蓝牙 */
+            // int32_t k = (int32_t)(pitch_kf.angle * 100.0f);
+            // int32_t a = (int32_t)(accel_pitch    * 100.0f);
+            // printf("{plotter}%c%d.%02d,%c%d.%02d\r\n",
+            //        k < 0 ? '-' : '+', (k < 0 ? -k : k) / 100, (k < 0 ? -k : k) % 100,
+            //        a < 0 ? '-' : '+', (a < 0 ? -a : a) / 100, (a < 0 ? -a : a) % 100);
         }
 
         Delay_Ms(10);
