@@ -10,8 +10,7 @@
 
 static void i2c_delay(void)
 {
-    /* 简单延时，保证I2C时序 */
-    uint8_t i = 10;
+    volatile uint8_t i = 50;
     while (i--);
 }
 
@@ -56,12 +55,16 @@ static void oled_write_cmd(uint8_t cmd)
     i2c_stop();
 }
 
-static void oled_write_dat(uint8_t dat)
+/* 批量写数据：一次I2C事务写多个字节，消除逐字节起停的闪烁 */
+static void oled_write_dat_buf(const uint8_t *buf, uint8_t len)
 {
+    uint8_t i;
     i2c_start();
-    i2c_write_byte((OLED_I2C_ADDR << 1) | 0); /* 写地址 */
-    i2c_write_byte(0x40);                       /* Co=0, D/C#=1 数据模式 */
-    i2c_write_byte(dat);
+    i2c_write_byte((OLED_I2C_ADDR << 1) | 0);
+    i2c_write_byte(0x40);
+    for (i = 0; i < len; i++) {
+        i2c_write_byte(buf[i]);
+    }
     i2c_stop();
 }
 
@@ -116,14 +119,13 @@ void OLED_Init(void)
 
 void OLED_Clear(void)
 {
-    uint8_t page, col;
+    uint8_t page;
+    static const uint8_t zeros[OLED_WIDTH] = {0};
     for (page = 0; page < OLED_PAGES; page++) {
-        oled_write_cmd(0xB0 | page); /* 设置页地址 */
-        oled_write_cmd(0x00);        /* 列低位 */
-        oled_write_cmd(0x10);        /* 列高位 */
-        for (col = 0; col < OLED_WIDTH; col++) {
-            oled_write_dat(0x00);
-        }
+        oled_write_cmd(0xB0 | page);
+        oled_write_cmd(0x00);
+        oled_write_cmd(0x10);
+        oled_write_dat_buf(zeros, OLED_WIDTH);
     }
 }
 
@@ -132,7 +134,6 @@ void OLED_Clear(void)
 
 void OLED_ShowChar(uint8_t x, uint8_t page, char ch)
 {
-    uint8_t i;
     uint8_t idx;
 
     /* 字符范围检查：仅显示 0x20(' ') ~ 0x7E('~') */
@@ -146,21 +147,17 @@ void OLED_ShowChar(uint8_t x, uint8_t page, char ch)
         return;
     }
 
-    /* 写上半部分（第page页） */
+    /* 写上半部分（第page页），批量发送8字节 */
     oled_write_cmd(0xB0 | page);
-    oled_write_cmd(0x00 | (x & 0x0F));         /* 列低4位 */
-    oled_write_cmd(0x10 | ((x >> 4) & 0x0F));  /* 列高4位 */
-    for (i = 0; i < OLED_FONT_W; i++) {
-        oled_write_dat(F8X16[idx][i]);
-    }
+    oled_write_cmd(0x00 | (x & 0x0F));
+    oled_write_cmd(0x10 | ((x >> 4) & 0x0F));
+    oled_write_dat_buf(&F8X16[idx][0], OLED_FONT_W);
 
-    /* 写下半部分（第page+1页） */
+    /* 写下半部分（第page+1页），批量发送8字节 */
     oled_write_cmd(0xB0 | (page + 1));
     oled_write_cmd(0x00 | (x & 0x0F));
     oled_write_cmd(0x10 | ((x >> 4) & 0x0F));
-    for (i = 0; i < OLED_FONT_W; i++) {
-        oled_write_dat(F8X16[idx][i + 8]);
-    }
+    oled_write_dat_buf(&F8X16[idx][8], OLED_FONT_W);
 }
 
 /* ---- 显示字符串 ---- */

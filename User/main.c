@@ -17,20 +17,25 @@
 #include "bluetooth.h"
 #include <math.h>
 
-/* 角度格式化显示：label + 符号 + XXX.X */
+/* 角度格式化显示：整行一次性写入，避免分段写导致的闪屏
+ * 格式：label(2) + sign(1) + 整数3位 + '.' + 小数1位 = 8字符
+ * 例：P:+015.3
+ */
 static void show_angle(uint8_t x, uint8_t page, const char *label, float angle)
 {
-    int32_t  val    = (int32_t)(angle * 10.0f);
-    uint8_t  sign   = (val < 0) ? '-' : '+';
+    int32_t  val    = (int32_t)(angle * 10.0f); /* ×10保留一位小数 */
     uint32_t absval = (val < 0) ? (uint32_t)(-val) : (uint32_t)val;
-
-    OLED_ShowString(x, page, (char *)label);
-    uint8_t cx = x + 16;  /* "P:" 2字符 × 8px = 16px */
-    char tmp[2] = {sign, 0};
-    OLED_ShowString(cx, page, tmp);
-    OLED_ShowNum(cx + 8,  page, absval / 10, 3);
-    OLED_ShowString(cx + 32, page, ".");
-    OLED_ShowNum(cx + 40, page, absval % 10, 1);
+    char buf[9];
+    buf[0] = label[0];
+    buf[1] = label[1];
+    buf[2] = (val < 0) ? '-' : '+';
+    buf[3] = '0' + (absval / 100 / 10 % 10); /* 百位 */
+    buf[4] = '0' + (absval / 100 % 10);       /* 十位 */
+    buf[5] = '0' + (absval / 10 % 10);        /* 个位 */
+    buf[6] = '.';
+    buf[7] = '0' + (absval % 10);             /* 小数位 */
+    buf[8] = '\0';
+    OLED_ShowString(x, page, buf);
 }
 
 int main(void)
@@ -43,10 +48,6 @@ int main(void)
     printf("ChipID:%08x\r\n", DBGMCU_GetCHIPID());
 
     OLED_Init();
-
-    uint8_t who = mpu_debug_who_am_i();
-    OLED_ShowString(0, 0, "WHO:");
-    OLED_ShowNum(32, 0, who, 3);
 
     if (MPU6050_Init() != 0) {
         OLED_ShowString(0, 2, "MPU ERR!");
@@ -82,25 +83,22 @@ int main(void)
         Kalman1D_update(&pitch_kf, accel_pitch, gx, 0.01f);
         Kalman1D_update(&roll_kf,  accel_roll,  gy, 0.01f);
 
-        /* OLED 显示角度 */
-        show_angle(0, 0, "P:", pitch_kf.angle);
-        show_angle(0, 2, "R:", roll_kf.angle);
-
-        /* 蓝牙：每100ms发送一次角度（主循环10ms，计数10次） */
-        static uint8_t bt_send_cnt = 0;
-        if (++bt_send_cnt >= 10) {
-            bt_send_cnt = 0;
-            BT_SendAngle(pitch_kf.angle);
-        }
-
         /* 超时检测：50次×10ms=500ms无指令→停止 */
         if (bt_timeout_cnt < 0xFFFF) bt_timeout_cnt++;
         if (bt_timeout_cnt >= 50) bt_cmd = BT_CMD_STOP;
 
-        /* OLED第4行显示当前指令 */
-        char cmd_str[7] = "CMD: ";
-        cmd_str[4] = (char)bt_cmd;
-        OLED_ShowString(0, 4, cmd_str);
+        /* 每100ms刷新OLED+发送蓝牙（降低刷新率消除闪屏） */
+        static uint8_t refresh_cnt = 0;
+        if (++refresh_cnt >= 10) {
+            refresh_cnt = 0;
+            show_angle(0, 0, "P:", pitch_kf.angle);
+            show_angle(0, 2, "R:", roll_kf.angle);
+            char cmd_str[7] = "CMD: ";
+            cmd_str[4] = (char)bt_cmd;
+            OLED_ShowString(0, 4, cmd_str);
+            BT_SendAngle(pitch_kf.angle);
+            printf("K:%.1f,A:%.1f\r\n", (double)pitch_kf.angle, (double)accel_pitch);
+        }
 
         Delay_Ms(10);
     }
