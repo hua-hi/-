@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>平衡车 PID 调参助手</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg:#0f0f1a; --card:#1a1a2e; --border:#2a2a4e;
+  --purple:#7c3aed; --green:#10b981; --red:#ef4444;
+  --yellow:#f59e0b; --blue:#60a5fa; --text:#e5e7eb; --muted:#6b7280;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:'Segoe UI',sans-serif;padding:16px;min-height:100vh}
+h1{font-size:1.3rem;color:#a78bfa;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 310px;gap:14px}
+button{padding:7px 14px;border-radius:7px;border:none;cursor:pointer;font-size:.85rem;transition:opacity .15s}
+button:hover{opacity:.82}
+.btn-primary{background:var(--purple);color:#fff}
+.btn-green{background:var(--green);color:#fff}
+.btn-red{background:var(--red);color:#fff}
+.btn-sm{padding:4px 9px;font-size:.78rem}
+input[type=text],input[type=number],select,textarea{
+  background:var(--bg);border:1px solid var(--border);color:var(--text);
+  padding:6px 9px;border-radius:6px;font-size:.83rem;width:100%}
+input[type=range]{width:100%;accent-color:var(--purple);cursor:pointer}
+label{font-size:.78rem;color:var(--muted);display:block;margin-bottom:3px}
+.row{display:flex;gap:8px;align-items:center}
+.tag{padding:2px 8px;border-radius:4px;font-size:.73rem;font-weight:700}
+.tag-green{background:#064e3b;color:var(--green)}
+.tag-red{background:#7f1d1d;color:#fca5a5}
+.section-title{font-size:.85rem;font-weight:700;color:#a78bfa;margin-bottom:10px;
+  border-bottom:1px solid var(--border);padding-bottom:5px}
+.param-row{margin-bottom:13px}
+.param-val{font-size:1.05rem;font-weight:700;color:var(--yellow);font-family:monospace}
+#aiOutput{background:var(--bg);border:1px solid var(--border);border-radius:8px;
+  padding:10px;font-size:.78rem;line-height:1.6;min-height:70px;white-space:pre-wrap}
+.suggest-box{background:#0d2d1a;border:1px solid var(--green);border-radius:8px;padding:10px;margin-top:8px}
+.suggest-box .slabel{color:var(--green);font-size:.78rem;font-weight:700;margin-bottom:6px}
+.suggest-params{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:7px}
+.suggest-params span{background:#064e3b;color:var(--green);padding:2px 7px;border-radius:4px;
+  font-family:monospace;font-size:.82rem}
+.legend{font-size:.8rem;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+</style>
+</head>
+<body>
+<h1>平衡车 PID 调参助手</h1>
+
+<div class="row" style="margin-bottom:14px;gap:10px">
+  <button class="btn-primary" id="connectBtn" onclick="toggleConnect()">连接串口</button>
+  <select id="baudSelect" style="width:95px">
+    <option value="115200" selected>115200</option>
+    <option value="9600">9600</option>
+  </select>
+  <span id="status" class="tag tag-red">未连接</span>
+  <span id="dataRate" style="margin-left:auto;font-size:.78rem;color:var(--muted)"></span>
+</div>
+
+<div class="grid">
+  <!-- 左：图表 -->
+  <div>
+    <div class="card" style="padding-bottom:10px">
+      <div class="row" style="margin-bottom:8px">
+        <div class="legend">
+          <span><span class="dot" style="background:#60a5fa"></span>角度</span>
+          <span><span class="dot" style="background:#34d399"></span>目标</span>
+          <span><span class="dot" style="background:#f87171"></span>PID输出÷10</span>
+        </div>
+        <button class="btn-sm" style="background:#374151;color:#fff;margin-left:auto" onclick="clearChart()">清空</button>
+      </div>
+      <canvas id="myChart" height="270"></canvas>
+    </div>
+  </div>
+
+  <!-- 右：控制 -->
+  <div>
+    <!-- PID 参数 -->
+    <div class="card">
+      <div class="section-title">PID 参数实时调节</div>
+
+      <div class="param-row">
+        <div class="row" style="margin-bottom:4px">
+          <label style="margin:0;flex:1">Kp（比例）</label>
+          <span class="param-val" id="kpVal">10.0</span>
+        </div>
+        <input type="range" id="kpSlider" min="0" max="200" step="0.5" value="10" oninput="syncSlider('P','kp')">
+        <div class="row" style="margin-top:5px">
+          <input type="number" id="kpInput" value="10" step="0.5" onchange="syncInput('P','kp')">
+          <button class="btn-sm btn-primary" onclick="sendNow('P','kp')">发送</button>
+        </div>
+      </div>
+
+      <div class="param-row">
+        <div class="row" style="margin-bottom:4px">
+          <label style="margin:0;flex:1">Kd（微分）</label>
+          <span class="param-val" id="kdVal">0.5</span>
+        </div>
+        <input type="range" id="kdSlider" min="0" max="50" step="0.1" value="0.5" oninput="syncSlider('D','kd')">
+        <div class="row" style="margin-top:5px">
+          <input type="number" id="kdInput" value="0.5" step="0.1" onchange="syncInput('D','kd')">
+          <button class="btn-sm btn-primary" onclick="sendNow('D','kd')">发送</button>
+        </div>
+      </div>
+
+      <div class="param-row">
+        <div class="row" style="margin-bottom:4px">
+          <label style="margin:0;flex:1">速度Kp（内环）</label>
+          <span class="param-val" id="qVal">1.0</span>
+        </div>
+        <input type="range" id="qSlider" min="0" max="20" step="0.1" value="1" oninput="syncSlider('Q','q')">
+        <div class="row" style="margin-top:5px">
+          <input type="number" id="qInput" value="1" step="0.1" onchange="syncInput('Q','q')">
+          <button class="btn-sm btn-primary" onclick="sendNow('Q','q')">发送</button>
+        </div>
+      </div>
+
+      <div class="param-row">
+        <div class="row" style="margin-bottom:4px">
+          <label style="margin:0;flex:1">速度Ki（内环积分）</label>
+          <span class="param-val" id="iVal">0.1</span>
+        </div>
+        <input type="range" id="iSlider" min="0" max="5" step="0.01" value="0.05" oninput="syncSlider('I','i')">
+        <div class="row" style="margin-top:5px">
+          <input type="number" id="iInput" value="0.05" step="0.01" onchange="syncInput('I','i')">
+          <button class="btn-sm btn-primary" onclick="sendNow('I','i')">发送</button>
+        </div>
+      </div>
+
+      <div class="param-row" style="margin-bottom:0">
+        <div class="row" style="margin-bottom:4px">
+          <label style="margin:0;flex:1">目标角（°）</label>
+          <span class="param-val" id="targetVal">0.0</span>
+        </div>
+        <input type="range" id="targetSlider" min="-20" max="20" step="0.1" value="0" oninput="syncSlider('T','target')">
+        <div class="row" style="margin-top:5px">
+          <input type="number" id="targetInput" value="0" step="0.1" onchange="syncInput('T','target')">
+          <button class="btn-sm btn-primary" onclick="sendNow('T','target')">发送</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI 调参 -->
+    <div class="card">
+      <div class="section-title">AI 自动调参</div>
+      <div style="margin-bottom:7px">
+        <label>AI 提供商</label>
+        <select id="aiProvider" onchange="onProviderChange()">
+          <option value="openai">OpenAI（gpt-4o-mini）</option>
+          <option value="anthropic">Anthropic（Claude Haiku）</option>
+          <option value="custom">自定义端点</option>
+        </select>
+      </div>
+      <div id="customFields" style="display:none;margin-bottom:7px">
+        <div style="margin-bottom:5px">
+          <label>API 端点 URL</label>
+          <input type="text" id="customUrl" placeholder="https://api.deepseek.com/v1/chat/completions">
+        </div>
+        <div style="margin-bottom:5px">
+          <label>模型名称</label>
+          <input type="text" id="customModel" placeholder="deepseek-chat / moonshot-v1-8k / ...">
+        </div>
+      </div>
+      <div style="margin-bottom:9px">
+        <label>API Key</label>
+        <input type="text" id="apiKey" placeholder="sk-...">
+      </div>
+      <button class="btn-green" style="width:100%;margin-bottom:9px;font-size:.85rem"
+              onclick="analyzeWithAI()">分析波形并建议参数</button>
+      <div id="aiOutput">等待采集数据后点击分析...</div>
+      <div id="suggestBox" style="display:none" class="suggest-box">
+        <div class="slabel">建议参数</div>
+        <div class="suggest-params" id="suggestParams"></div>
+        <button class="btn-sm btn-green" onclick="applySuggested()">一键应用并发送</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── 全局状态 ───────────────────────────────────────────
+let port, serialReader, serialWriter;
+let connected = false;
+let lineBuffer = '';
+let dataBuffer = [];      // {angle, target, pidOut}
+const MAX_POINTS = 150;
+let frameCount = 0, lastFpsTime = 0;
+let suggestedKp = null, suggestedKd = null, suggestedTarget = null;
+
+// ── Chart.js ───────────────────────────────────────────
+const chart = new Chart(document.getElementById('myChart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { data:[], borderColor:'#60a5fa', borderWidth:1.5, pointRadius:0, tension:.3 },
+      { data:[], borderColor:'#34d399', borderWidth:1.5, pointRadius:0, tension:.3, borderDash:[5,3] },
+      { data:[], borderColor:'#f87171', borderWidth:1,   pointRadius:0, tension:.2 }
+    ]
+  },
+  options: {
+    animation: false, responsive: true,
+    plugins: { legend:{ display:false } },
+    scales: {
+      x: { ticks:{ display:false }, grid:{ color:'#1f2937' } },
+      y: { grid:{ color:'#1f2937' }, ticks:{ color:'#9ca3af', font:{ size:11 } } }
+    }
+  }
+});
+
+function clearChart() {
+  chart.data.labels = [];
+  chart.data.datasets.forEach(d => d.data = []);
+  chart.update();
+  dataBuffer = [];
+}
+
+// ── 串口连接 ───────────────────────────────────────────
+async function toggleConnect() {
+  connected ? await doDisconnect() : await doConnect();
+}
+
+async function doConnect() {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: +document.getElementById('baudSelect').value });
+    connected = true;
+    serialWriter = port.writable.getWriter();
+    document.getElementById('connectBtn').textContent = '断开串口';
+    document.getElementById('connectBtn').className = 'btn-red';
+    setStatus('已连接', 'green');
+    readLoop();
+  } catch(e) {
+    setStatus('连接失败', 'red');
+  }
+}
+
+async function doDisconnect() {
+  connected = false;
+  try { if(serialReader) await serialReader.cancel(); } catch(_){}
+  try { if(serialWriter){ serialWriter.releaseLock(); serialWriter=null; } } catch(_){}
+  try { if(port) await port.close(); } catch(_){}
+  document.getElementById('connectBtn').textContent = '连接串口';
+  document.getElementById('connectBtn').className = 'btn-primary';
+  setStatus('未连接', 'red');
+  document.getElementById('dataRate').textContent = '';
+}
+
+async function readLoop() {
+  serialReader = port.readable.getReader();
+  const dec = new TextDecoder();
+  try {
+    while (connected) {
+      const { value, done } = await serialReader.read();
+      if (done) break;
+      lineBuffer += dec.decode(value);
+      let nl;
+      while ((nl = lineBuffer.indexOf('\n')) !== -1) {
+        const line = lineBuffer.slice(0, nl).trim();
+        lineBuffer = lineBuffer.slice(nl + 1);
+        if (line) parseLine(line);
+      }
+    }
+  } catch(e) {
+    if (connected) console.error(e);
+  } finally {
+    serialReader.releaseLock();
+  }
+}
+
+// 解析参数行 "#P=10.00,D=0.50,Q=1.00,I=0.05,T=+0.00"
+function parseParamLine(line) {
+  const pairs = { kp:'P', kd:'D', q:'Q', i:'I', target:'T' };
+  for (const [key, letter] of Object.entries(pairs)) {
+    const m = line.match(new RegExp(letter + '=([+-]?[\\d.]+)'));
+    if (!m) continue;
+    const val = parseFloat(m[1]);
+    document.getElementById(key+'Input').value     = val;
+    document.getElementById(key+'Slider').value    = val;
+    document.getElementById(key+'Val').textContent = val.toFixed(key==='i'?2:1);
+  }
+}
+
+// 解析 "+88.90,+00.00,125"
+function parseLine(line) {
+  if (line.startsWith('#')) { parseParamLine(line.slice(1)); return; }
+  const p = line.split(',');
+  if (p.length < 3) return;
+  const angle  = parseFloat(p[0]);
+  const target = parseFloat(p[1]);
+  const pidOut = parseFloat(p[2]);
+  if (isNaN(angle) || isNaN(target) || isNaN(pidOut)) return;
+
+  dataBuffer.push({ angle, target, pidOut });
+  if (dataBuffer.length > MAX_POINTS * 2) dataBuffer.shift();
+
+  const ds = chart.data.datasets;
+  chart.data.labels.push('');
+  ds[0].data.push(angle);
+  ds[1].data.push(target);
+  ds[2].data.push(pidOut / 10);   // 缩小10倍同轴显示
+  if (chart.data.labels.length > MAX_POINTS) {
+    chart.data.labels.shift();
+    ds.forEach(d => d.data.shift());
+  }
+  chart.update('none');
+
+  const now = Date.now();
+  frameCount++;
+  if (now - lastFpsTime >= 1000) {
+    document.getElementById('dataRate').textContent = frameCount + ' fps';
+    frameCount = 0; lastFpsTime = now;
+  }
+}
+
+// ── 发送串口命令 ───────────────────────────────────────
+async function sendSerial(text) {
+  if (!serialWriter) { alert('请先连接串口'); return; }
+  await serialWriter.write(new TextEncoder().encode(text + '\n'));
+}
+
+// ── 滑块/输入联动 ─────────────────────────────────────
+function syncSlider(cmd, key) {
+  const v = +document.getElementById(key+'Slider').value;
+  document.getElementById(key+'Input').value = v;
+  document.getElementById(key+'Val').textContent = v.toFixed(1);
+}
+function syncInput(cmd, key) {
+  const v = +document.getElementById(key+'Input').value;
+  if (!isNaN(v)) {
+    document.getElementById(key+'Slider').value = v;
+    document.getElementById(key+'Val').textContent = v.toFixed(1);
+  }
+}
+async function sendNow(cmd, key) {
+  const v = +document.getElementById(key+'Input').value;
+  if (isNaN(v)) return;
+  document.getElementById(key+'Slider').value = v;
+  document.getElementById(key+'Val').textContent = v.toFixed(1);
+  await sendSerial(cmd + v.toFixed(2));
+}
+
+// ── AI 分析 ───────────────────────────────────────────
+async function analyzeWithAI() {
+  const apiKey = document.getElementById('apiKey').value.trim();
+  if (!apiKey) { alert('请填入 API Key'); return; }
+  const buf = dataBuffer.slice(-100);
+  if (buf.length < 15) { alert('数据不足（需至少15个点）'); return; }
+
+  const provider = document.getElementById('aiProvider').value;
+  const kp     = +document.getElementById('kpInput').value;
+  const kd     = +document.getElementById('kdInput').value;
+  const target = +document.getElementById('targetInput').value;
+
+  const angles  = buf.map(d => d.angle);
+  const mean    = angles.reduce((a,b)=>a+b,0) / angles.length;
+  const std     = Math.sqrt(angles.reduce((a,b)=>a+(b-mean)**2,0) / angles.length);
+  const pidOuts = buf.map(d => Math.abs(d.pidOut));
+  const maxPid  = Math.max(...pidOuts);
+  let crossings = 0;
+  for (let i=1; i<angles.length; i++)
+    if ((angles[i]-target)*(angles[i-1]-target) < 0) crossings++;
+  const oscHz = (crossings / (buf.length * 0.1 / 2)).toFixed(2);
+
+  const prompt = `你是两轮平衡小车PID调参专家。
+
+当前参数：Kp=${kp}, Kd=${kd}, 目标角=${target}°
+
+近${buf.length}点统计（100ms/点）：
+- 角度均值=${mean.toFixed(2)}°，标准差=${std.toFixed(2)}°
+- 振荡频率≈${oscHz}Hz，PID峰值=${maxPid.toFixed(0)}/1000
+- 角度序列（每5点取1）：[${angles.filter((_,i)=>i%5===0).map(v=>v.toFixed(1)).join()}]
+
+分析系统行为并给出建议参数。直接输出JSON对象，不要代码块，不要说明文字：
+{"analysis":"简短分析","kp":数值,"kd":数值,"target":数值,"reason":"调整理由"}`;
+
+  document.getElementById('aiOutput').textContent = '分析中...';
+  document.getElementById('suggestBox').style.display = 'none';
+
+  try {
+    let text;
+    if (provider === 'openai')        text = await callOpenAI(apiKey, prompt);
+    else if (provider === 'anthropic') text = await callAnthropic(apiKey, prompt);
+    else                               text = await callCustom(apiKey, prompt);
+
+    const m = text.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('AI返回格式异常：' + text.slice(0,100));
+    const r = JSON.parse(m[0]);
+
+    document.getElementById('aiOutput').textContent = r.analysis + '\n\n建议理由：' + r.reason;
+    suggestedKp = r.kp; suggestedKd = r.kd; suggestedTarget = r.target;
+    document.getElementById('suggestParams').innerHTML =
+      `<span>Kp = ${r.kp}</span><span>Kd = ${r.kd}</span><span>目标 = ${r.target}°</span>`;
+    document.getElementById('suggestBox').style.display = 'block';
+  } catch(e) {
+    document.getElementById('aiOutput').textContent = '错误：' + e.message;
+  }
+}
+
+async function callOpenAI(key, prompt) {
+  const r = await fetch('https://api.openai.com/v1/chat/completions', {
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},
+    body: JSON.stringify({ model:'gpt-4o-mini', messages:[{role:'user',content:prompt}], temperature:.2, max_tokens:350 })
+  });
+  if (!r.ok) throw new Error('OpenAI ' + r.status + ': ' + await r.text());
+  return (await r.json()).choices[0].message.content;
+}
+
+function onProviderChange() {
+  const v = document.getElementById('aiProvider').value;
+  document.getElementById('customFields').style.display = v === 'custom' ? 'block' : 'none';
+}
+
+async function callCustom(key, prompt) {
+  const url   = document.getElementById('customUrl').value.trim();
+  const model = document.getElementById('customModel').value.trim();
+  if (!url)   throw new Error('请填写 API 端点 URL');
+  if (!model) throw new Error('请填写模型名称');
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+    body: JSON.stringify({
+      model, temperature: .2, max_tokens: 350,
+      messages: [{ role: 'user', content: prompt }]
+    })
+  });
+  if (!r.ok) throw new Error('自定义 API ' + r.status + ': ' + await r.text());
+  const data = await r.json();
+  /* 兼容 OpenAI 格式 / 推理模型 reasoning_content / 其他厂商 */
+  const msg = data?.choices?.[0]?.message ?? {};
+  return msg.content
+      || msg.reasoning_content
+      || data?.result
+      || data?.response
+      || data?.choices?.[0]?.text
+      || JSON.stringify(data);
+}
+
+async function callAnthropic(key, prompt) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method:'POST',
+    headers:{
+      'Content-Type':'application/json',
+      'x-api-key': key,
+      'anthropic-version':'2023-06-01',
+      'anthropic-dangerous-allow-browser':'true'
+    },
+    body: JSON.stringify({ model:'claude-haiku-4-5-20251001', max_tokens:350, messages:[{role:'user',content:prompt}] })
+  });
+  if (!r.ok) throw new Error('Anthropic ' + r.status + ': ' + await r.text());
+  return (await r.json()).content[0].text;
+}
+
+async function applySuggested() {
+  const pairs = [['P','kp',suggestedKp],['D','kd',suggestedKd],['T','target',suggestedTarget]];
+  for (const [cmd, key, val] of pairs) {
+    if (val === null) continue;
+    document.getElementById(key+'Input').value = val;
+    document.getElementById(key+'Slider').value = val;
+    document.getElementById(key+'Val').textContent = parseFloat(val).toFixed(1);
+    await sendSerial(cmd + parseFloat(val).toFixed(2));
+  }
+}
+
+function setStatus(t, c) {
+  const el = document.getElementById('status');
+  el.textContent = t; el.className = 'tag tag-' + c;
+}
+
+if (!('serial' in navigator))
+  document.body.innerHTML = '<div style="color:#ef4444;padding:40px;font-size:1.1rem">请用 Chrome 或 Edge 浏览器打开（需要支持 Web Serial API）</div>';
+</script>
+</body>
+</html>

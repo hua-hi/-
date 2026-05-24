@@ -1,0 +1,10 @@
+eclipse.preferences.version=1
+encoding//User/bluetooth.c=UTF-8
+encoding//User/encoder.c=UTF-8
+encoding//User/kalman.c=UTF-8
+encoding//User/kalman.h=UTF-8
+encoding//User/main.c=UTF-8
+encoding//User/motor.c=UTF-8
+encoding//User/mpu6050.c=UTF-8
+encoding//User/oled.c=UTF-8
+encoding//User/oledfont.h=UTF-8

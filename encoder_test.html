@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>编码器测试</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0f0f1a;--card:#1a1a2e;--border:#2a2a4e;--green:#10b981;--blue:#60a5fa;--red:#ef4444;--yellow:#f59e0b;--text:#e5e7eb;--muted:#6b7280}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:'Segoe UI',sans-serif;padding:20px}
+h1{font-size:1.2rem;color:#a78bfa;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:14px}
+button{padding:8px 16px;border-radius:7px;border:none;cursor:pointer;font-size:.85rem}
+.btn-primary{background:#7c3aed;color:#fff}
+.btn-red{background:var(--red);color:#fff}
+.btn-gray{background:#374151;color:#fff}
+select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:6px;font-size:.85rem}
+.tag{padding:3px 10px;border-radius:4px;font-size:.75rem;font-weight:700}
+.tag-green{background:#064e3b;color:var(--green)}
+.tag-red{background:#7f1d1d;color:#fca5a5}
+.row{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.speed-box{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:16px;text-align:center}
+.speed-label{font-size:.8rem;color:var(--muted);margin-bottom:6px}
+.speed-val{font-size:2.4rem;font-weight:700;font-family:monospace;transition:color .2s}
+.speed-dir{font-size:.8rem;margin-top:4px;font-weight:600}
+.bar-wrap{height:8px;background:#1f2937;border-radius:4px;overflow:hidden;margin-top:8px}
+.bar{height:100%;border-radius:4px;transition:width .1s,background .1s}
+</style>
+</head>
+<body>
+<h1>编码器速度测试</h1>
+
+<div class="row">
+  <button class="btn-primary" id="connectBtn" onclick="toggleConnect()">连接串口</button>
+  <select id="baudSelect">
+    <option value="9600" selected>9600（HC-05默认）</option>
+    <option value="115200">115200</option>
+  </select>
+  <span id="status" class="tag tag-red">未连接</span>
+  <span id="fps" style="margin-left:auto;font-size:.78rem;color:var(--muted)"></span>
+  <button class="btn-gray" onclick="clearAll()" style="padding:6px 12px;font-size:.8rem">清空</button>
+</div>
+
+<!-- 实时速度显示 -->
+<div class="card">
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+    <div class="speed-box">
+      <div class="speed-label">左轮速度（ticks/100ms）</div>
+      <div class="speed-val" id="leftVal" style="color:var(--blue)">—</div>
+      <div class="speed-dir" id="leftDir" style="color:var(--muted)">等待数据...</div>
+      <div class="bar-wrap"><div class="bar" id="leftBar" style="width:0%;background:var(--blue)"></div></div>
+    </div>
+    <div class="speed-box">
+      <div class="speed-label">右轮速度（ticks/100ms）</div>
+      <div class="speed-val" id="rightVal" style="color:var(--green)">—</div>
+      <div class="speed-dir" id="rightDir" style="color:var(--muted)">等待数据...</div>
+      <div class="bar-wrap"><div class="bar" id="rightBar" style="width:0%;background:var(--green)"></div></div>
+    </div>
+  </div>
+  <canvas id="chart" height="200"></canvas>
+</div>
+
+<!-- 原始数据 -->
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <span style="font-size:.85rem;color:#a78bfa;font-weight:600">原始串口数据</span>
+    <button class="btn-gray" onclick="clearLog()" style="padding:4px 10px;font-size:.78rem">清空</button>
+  </div>
+  <div id="log" style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;height:120px;overflow-y:auto;font-size:.78rem;font-family:monospace;color:var(--muted)"></div>
+</div>
+
+<script>
+let port, serialReader, serialWriter;
+let connected = false;
+let lineBuffer = '';
+let frameCount = 0, lastFpsTime = 0;
+
+const MAX_PTS = 120;
+
+const chart = new Chart(document.getElementById('chart').getContext('2d'), {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { label:'左轮', data:[], borderColor:'#60a5fa', borderWidth:1.5, pointRadius:0, tension:.3 },
+      { label:'右轮', data:[], borderColor:'#34d399', borderWidth:1.5, pointRadius:0, tension:.3 }
+    ]
+  },
+  options: {
+    animation: false, responsive: true,
+    plugins: { legend:{ labels:{ color:'#9ca3af', font:{size:11} } } },
+    scales: {
+      x: { ticks:{ display:false }, grid:{ color:'#1f2937' } },
+      y: { grid:{ color:'#1f2937' }, ticks:{ color:'#9ca3af', font:{size:11} },
+           title:{ display:true, text:'ticks/100ms', color:'#6b7280', font:{size:11} } }
+    }
+  }
+});
+
+function clearAll() {
+  chart.data.labels = [];
+  chart.data.datasets.forEach(d => d.data = []);
+  chart.update();
+}
+
+async function toggleConnect() {
+  connected ? await doDisconnect() : await doConnect();
+}
+
+async function doConnect() {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: +document.getElementById('baudSelect').value });
+    connected = true;
+    serialWriter = port.writable.getWriter();
+    document.getElementById('connectBtn').textContent = '断开';
+    document.getElementById('connectBtn').className = 'btn-red';
+    setStatus('已连接', 'green');
+    readLoop();
+  } catch(e) { setStatus('失败', 'red'); }
+}
+
+async function doDisconnect() {
+  connected = false;
+  try { if(serialReader) await serialReader.cancel(); } catch(_){}
+  try { if(serialWriter){ serialWriter.releaseLock(); serialWriter=null; } } catch(_){}
+  try { if(port) await port.close(); } catch(_){}
+  document.getElementById('connectBtn').textContent = '连接串口';
+  document.getElementById('connectBtn').className = 'btn-primary';
+  setStatus('未连接', 'red');
+}
+
+async function readLoop() {
+  serialReader = port.readable.getReader();
+  const dec = new TextDecoder();
+  try {
+    while (connected) {
+      const { value, done } = await serialReader.read();
+      if (done) break;
+      lineBuffer += dec.decode(value);
+      let nl;
+      while ((nl = lineBuffer.indexOf('\n')) !== -1) {
+        const line = lineBuffer.slice(0, nl).trim();
+        lineBuffer = lineBuffer.slice(nl + 1);
+        if (line) parseLine(line);
+      }
+    }
+  } catch(e) {
+    if (connected) console.error(e);
+  } finally {
+    serialReader.releaseLock();
+  }
+}
+
+function parseLine(line) {
+  addLog(line);
+
+  /* 编码器格式：E:+100,-095 */
+  if (line.startsWith('E:')) {
+    const m = line.match(/E:([+-]?\d+),([+-]?\d+)/);
+    if (!m) return;
+    const left  = parseInt(m[1]);
+    const right = parseInt(m[2]);
+    updateSpeed('left',  left);
+    updateSpeed('right', right);
+    pushChart(left, right);
+
+    const now = Date.now();
+    frameCount++;
+    if (now - lastFpsTime >= 1000) {
+      document.getElementById('fps').textContent = frameCount + ' fps';
+      frameCount = 0; lastFpsTime = now;
+    }
+  }
+}
+
+function updateSpeed(side, val) {
+  const MAX = 200; /* 预估最大速度，用于进度条 */
+  const absVal = Math.abs(val);
+  const pct = Math.min(absVal / MAX * 100, 100);
+  const color = val > 0 ? (side==='left'?'#60a5fa':'#34d399')
+                        : val < 0 ? '#f87171' : '#6b7280';
+  const dirText = val > 0 ? '▲ 正转（前进）'
+                : val < 0 ? '▼ 反转（后退）' : '● 停止';
+
+  document.getElementById(side+'Val').textContent = val;
+  document.getElementById(side+'Val').style.color = color;
+  document.getElementById(side+'Dir').textContent = dirText;
+  document.getElementById(side+'Dir').style.color = color;
+  document.getElementById(side+'Bar').style.width = pct + '%';
+  document.getElementById(side+'Bar').style.background = color;
+}
+
+function pushChart(left, right) {
+  const ds = chart.data.datasets;
+  chart.data.labels.push('');
+  ds[0].data.push(left);
+  ds[1].data.push(right);
+  if (chart.data.labels.length > MAX_PTS) {
+    chart.data.labels.shift();
+    ds.forEach(d => d.data.shift());
+  }
+  chart.update('none');
+}
+
+function addLog(line) {
+  const el = document.getElementById('log');
+  el.textContent += line + '\n';
+  if (el.textContent.length > 4000) el.textContent = el.textContent.slice(-3000);
+  el.scrollTop = el.scrollHeight;
+}
+
+function clearLog() { document.getElementById('log').textContent = ''; }
+
+function setStatus(t, c) {
+  const el = document.getElementById('status');
+  el.textContent = t; el.className = 'tag tag-' + c;
+}
+
+if (!('serial' in navigator))
+  document.body.innerHTML = '<div style="color:#ef4444;padding:40px">请用 Chrome 或 Edge 打开</div>';
+</script>
+</body>
+</html>

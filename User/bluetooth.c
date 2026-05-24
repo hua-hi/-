@@ -45,7 +45,23 @@ void BT_Init(void)
 void BT_SendAngle(float angle)
 {
     char buf[16];
-    int len = snprintf(buf, sizeof(buf), "P:%+06.1f\r\n", angle);
+    int32_t val = (int32_t)(angle * 10.0f);
+    int32_t abs_val = val < 0 ? -val : val;
+    int len = snprintf(buf, sizeof(buf), "P:%c%03d.%d\r\n",
+                       val < 0 ? '-' : '+', (int)(abs_val / 10), (int)(abs_val % 10));
+    for (int i = 0; i < len; i++) {
+        while (USART_GetFlagStatus(USART2, USART_FLAG_TXE) == RESET);
+        USART_SendData(USART2, (uint8_t)buf[i]);
+    }
+}
+
+/* 发送编码器速度：格式 "E:+100,-095\r\n" */
+void BT_SendEncoder(int16_t left, int16_t right)
+{
+    char buf[20];
+    int len = snprintf(buf, sizeof(buf), "E:%c%d,%c%d\r\n",
+                       left  >= 0 ? '+' : '-', left  >= 0 ? left  : -left,
+                       right >= 0 ? '+' : '-', right >= 0 ? right : -right);
     for (int i = 0; i < len; i++) {
         while (USART_GetFlagStatus(USART2, USART_FLAG_TXE) == RESET);
         USART_SendData(USART2, (uint8_t)buf[i]);
@@ -58,7 +74,7 @@ void USART2_IRQHandler(void)
     if (USART_GetITStatus(USART2, USART_IT_RXNE) != RESET) {
         uint8_t ch = (uint8_t)USART_ReceiveData(USART2);
         /* 只接受有效指令字符 */
-        if (ch == 'F' || ch == 'B' || ch == 'L' || ch == 'R' || ch == 'S') {
+        if (ch == 'F' || ch == 'B' || ch == 'L' || ch == 'R' || ch == 'S' || ch == 'C') {
             bt_cmd = ch;
             bt_timeout_cnt = 0;
         }

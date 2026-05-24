@@ -10,7 +10,7 @@
 static void mpu_i2c_delay(void)
 {
     /* volatile防止编译器优化掉此循环，保证I2C速率 < 400kHz */
-    volatile uint8_t i = 200;
+    volatile uint8_t i = 60; /* 96MHz下约0.6μs，I2C约400kHz（原200偏慢） */
     while (i--);
 }
 
@@ -156,7 +156,7 @@ uint8_t MPU6050_Init(void)
 
     mpu_write_reg(MPU_REG_PWR_MGMT_1,   0x00); /* 唤醒，使用内部8MHz时钟 */
     mpu_write_reg(MPU_REG_SMPLRT_DIV,   0x07); /* 采样率 = 1kHz / (1+7) = 125Hz */
-    mpu_write_reg(MPU_REG_CONFIG,        0x06); /* DLPF：低通滤波5Hz */
+    mpu_write_reg(MPU_REG_CONFIG,        0x03); /* DLPF：低通滤波44Hz，延迟4.9ms（原5Hz/98ms延迟已修复） */
     mpu_write_reg(MPU_REG_GYRO_CONFIG,   0x00); /* 陀螺仪 ±250°/s */
     mpu_write_reg(MPU_REG_ACCEL_CONFIG,  0x00); /* 加速度 ±2g */
 

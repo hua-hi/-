@@ -1,0 +1,13 @@
+# 编译输出
+obj/
+*.elf
+*.hex
+*.lst
+*.map
+*.o
+*.d
+
+# IDE 工作区
+.claude/
+.playwright-mcp/
+.spec-workflow/
